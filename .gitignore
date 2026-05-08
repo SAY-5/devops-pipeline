@@ -1,0 +1,17 @@
+node_modules/
+dist/
+coverage/
+!coverage/lcov.info
+!coverage/coverage-summary.json
+.nyc_output/
+cypress/screenshots/
+cypress/videos/
+cypress/downloads/
+.cache/
+.tmp/
+*.log
+.DS_Store
+.env
+.env.local
+.idea/
+.vscode/

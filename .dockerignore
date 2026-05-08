@@ -1,0 +1,17 @@
+node_modules
+dist
+coverage
+cypress/screenshots
+cypress/videos
+cypress/downloads
+.git
+.github
+.idea
+.vscode
+*.log
+.DS_Store
+.env
+.env.local
+tests
+docs
+azure-pipelines

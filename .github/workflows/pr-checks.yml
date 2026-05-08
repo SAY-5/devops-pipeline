@@ -1,0 +1,39 @@
+name: pr-checks
+
+on:
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: pr-checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  coverage-comment:
+    name: coverage-comment
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: '10.33.0'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test
+      - name: Post coverage as PR comment
+        uses: MishaKav/jest-coverage-comment@v1.0.27
+        with:
+          coverage-summary-path: ./coverage/coverage-summary.json
+          title: Coverage report
+          summary-title: Summary
+          badge-title: coverage
+          hide-comment: false
+          create-new-comment: false
+          junitxml-title: ''
+          junitxml-path: ''

@@ -1,0 +1,182 @@
+# Azure DevOps Pipelines mirror of .github/workflows/ci.yml.
+#
+# This file is the Azure DevOps equivalent of the canonical GitHub Actions
+# pipeline. The job set, the gating order, and the artifacts produced are
+# 1:1 with ci.yml; only the YAML dialect and task names differ.
+#
+# This pipeline has not been validated against a real Azure DevOps tenant —
+# the structure mirrors the canonical GitHub Actions pipeline and is
+# documented as a reference for org-internal use. See ./README.md for the
+# steps to enable it.
+
+trigger:
+  branches:
+    include: [main]
+
+pr:
+  branches:
+    include: [main]
+
+variables:
+  NODE_VERSION: '20.x'
+  PNPM_VERSION: '10.33.0'
+
+stages:
+  - stage: Validate
+    displayName: lint typecheck unit
+    jobs:
+      - job: Lint
+        displayName: lint
+        pool:
+          vmImage: ubuntu-latest
+        steps:
+          - task: NodeTool@0
+            inputs:
+              versionSpec: $(NODE_VERSION)
+          - script: npm install -g pnpm@$(PNPM_VERSION)
+            displayName: Install pnpm
+          - script: pnpm install --frozen-lockfile
+            displayName: Install deps
+          - script: pnpm lint
+            displayName: ESLint
+          - script: pnpm format:check
+            displayName: Prettier check
+
+      - job: Typecheck
+        displayName: typecheck
+        pool:
+          vmImage: ubuntu-latest
+        steps:
+          - task: NodeTool@0
+            inputs:
+              versionSpec: $(NODE_VERSION)
+          - script: npm install -g pnpm@$(PNPM_VERSION)
+          - script: pnpm install --frozen-lockfile
+          - script: pnpm typecheck
+
+      - job: UnitTest
+        displayName: unit-test
+        pool:
+          vmImage: ubuntu-latest
+        steps:
+          - task: NodeTool@0
+            inputs:
+              versionSpec: $(NODE_VERSION)
+          - script: npm install -g pnpm@$(PNPM_VERSION)
+          - script: pnpm install --frozen-lockfile
+          - script: pnpm test
+            displayName: Jest with coverage gate
+          - task: PublishCodeCoverageResults@2
+            inputs:
+              summaryFileLocation: $(System.DefaultWorkingDirectory)/coverage/lcov.info
+            condition: succeededOrFailed()
+          - task: PublishPipelineArtifact@1
+            inputs:
+              targetPath: $(System.DefaultWorkingDirectory)/coverage
+              artifact: coverage-lcov
+            condition: succeededOrFailed()
+
+  - stage: Acceptance
+    displayName: e2e and a11y
+    dependsOn: Validate
+    jobs:
+      - job: E2E
+        displayName: e2e-test
+        strategy:
+          matrix:
+            chrome:
+              browser: chrome
+            firefox:
+              browser: firefox
+            edge:
+              browser: edge
+        pool:
+          vmImage: ubuntu-latest
+        steps:
+          - task: NodeTool@0
+            inputs:
+              versionSpec: $(NODE_VERSION)
+          - script: npm install -g pnpm@$(PNPM_VERSION)
+          - script: pnpm install --frozen-lockfile
+          - script: pnpm exec cypress install
+          - script: pnpm build
+          - script: |
+              node dist/server.js &
+              SERVER_PID=$!
+              echo "##vso[task.setvariable variable=SERVER_PID]$SERVER_PID"
+              for i in $(seq 1 60); do
+                if curl -fs http://127.0.0.1:3000/healthz >/dev/null; then break; fi
+                sleep 1
+              done
+              pnpm exec cypress run --headless --browser $(browser) --spec cypress/e2e/todos.cy.ts
+              kill $SERVER_PID || true
+            displayName: Cypress run on $(browser)
+          - task: PublishPipelineArtifact@1
+            inputs:
+              targetPath: cypress/screenshots
+              artifact: cypress-screenshots-$(browser)
+            condition: failed()
+          - task: PublishPipelineArtifact@1
+            inputs:
+              targetPath: cypress/videos
+              artifact: cypress-videos-$(browser)
+            condition: failed()
+
+      - job: A11y
+        displayName: a11y-test
+        pool:
+          vmImage: ubuntu-latest
+        steps:
+          - task: NodeTool@0
+            inputs:
+              versionSpec: $(NODE_VERSION)
+          - script: npm install -g pnpm@$(PNPM_VERSION)
+          - script: pnpm install --frozen-lockfile
+          - script: pnpm exec cypress install
+          - script: pnpm build
+          - script: |
+              node dist/server.js &
+              SERVER_PID=$!
+              for i in $(seq 1 60); do
+                if curl -fs http://127.0.0.1:3000/healthz >/dev/null; then break; fi
+                sleep 1
+              done
+              pnpm exec cypress run --headless --browser chrome --spec cypress/e2e/a11y.cy.ts
+              kill $SERVER_PID || true
+
+  - stage: Build
+    displayName: build container
+    dependsOn: Acceptance
+    jobs:
+      - job: BuildImage
+        displayName: build-image
+        pool:
+          vmImage: ubuntu-latest
+        steps:
+          - task: Docker@2
+            inputs:
+              command: build
+              Dockerfile: Dockerfile
+              repository: $(Build.Repository.Name)
+              tags: |
+                $(Build.SourceVersion)
+                $(Build.SourceBranchName)
+
+  - stage: DeployStaging
+    displayName: deploy to staging
+    dependsOn: Build
+    condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/main'))
+    jobs:
+      - deployment: Staging
+        displayName: deploy-staging
+        environment: staging
+        pool:
+          vmImage: ubuntu-latest
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - script: |
+                    chmod +x scripts/deploy-staging.sh
+                    DRY_RUN=1 IMAGE_TAG=$(Build.Repository.Name):$(Build.SourceVersion) ./scripts/deploy-staging.sh
+                  displayName: Run deploy-staging.sh (dry run)
