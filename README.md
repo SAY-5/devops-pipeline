@@ -26,7 +26,7 @@ push / pull_request
         |
         v
   +-----------+
-  | build-img |  Docker buildx, GHCR push on main
+  | build-img |  Docker buildx (linux/amd64), GHCR push on main
   +-----+-----+
         |
         v        only on push to main
