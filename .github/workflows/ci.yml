@@ -175,8 +175,9 @@ jobs:
       - name: Compute image tags
         id: tags
         run: |
-          echo "sha_tag=ghcr.io/${{ github.repository }}:${{ github.sha }}" >> "$GITHUB_OUTPUT"
-          echo "branch_tag=ghcr.io/${{ github.repository }}:${{ github.ref_name }}" >> "$GITHUB_OUTPUT"
+          repo_lc="$(echo '${{ github.repository }}' | tr '[:upper:]' '[:lower:]')"
+          echo "sha_tag=ghcr.io/${repo_lc}:${{ github.sha }}" >> "$GITHUB_OUTPUT"
+          echo "branch_tag=ghcr.io/${repo_lc}:${{ github.ref_name }}" >> "$GITHUB_OUTPUT"
       - name: Login to GHCR
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: docker/login-action@v3
